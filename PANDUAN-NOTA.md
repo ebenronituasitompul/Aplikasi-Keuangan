@@ -19,7 +19,7 @@ Cukup sekali, sekitar 10 menit, paling mudah lewat laptop. Server Kas Keluarga y
 
 ## Gratis atau berbayar
 
-Di paket gratis, isi nota boleh dipakai Google untuk meningkatkan produknya. Jatah hariannya terbatas. Bila jatah model utama habis, skrip otomatis pindah ke model yang lebih ringan, dan pencatatan tanpa nota selalu bisa dipakai.
+Di paket gratis, isi nota boleh dipakai Google untuk meningkatkan produknya. Jatah hariannya terbatas. Skrip mendahulukan model ringan yang cepat dan jatahnya lebih banyak, lalu meminta model yang lebih teliti membaca ulang bila jumlah harga tidak cocok dengan total. Selain itu, pencatatan tanpa nota selalu bisa dipakai.
 
 Untuk pindah ke berbayar, buka https://aistudio.google.com/apikey, klik Set up billing di baris proyek kuncinya, lalu isi saldo (minimal 5 dolar AS). Kunci, skrip, dan aplikasi tidak perlu diubah.
 
@@ -28,4 +28,4 @@ Untuk pindah ke berbayar, buka https://aistudio.google.com/apikey, klik Set up b
 - Bila `periksaPemasangan` gagal dan log menyebut `FREE_TIER_VERIFICATION_REQUIRED`, Google meminta akun diverifikasi dulu. Selesaikan verifikasinya di Google AI Studio, lalu jalankan lagi.
 - Penyebab kegagalan tercatat di menu Eksekusi pada proyek Apps Script.
 - Setelah mengubah kode skrip: Terapkan > Kelola deployment > Edit > Versi baru. Mengubah Properti Skrip tidak perlu menerbitkan ulang.
-- Untuk mengganti model pembaca, isi properti `MODEL`, misalnya `gemini-3.8-flash,gemini-3.5-flash-lite`. Model dicoba berurutan bila yang pertama sibuk atau jatahnya habis.
+- Untuk mengganti model pembaca, isi properti `MODEL`, misalnya `gemini-3.5-flash-lite,gemini-3.8-flash`. Model dicoba berurutan bila yang pertama sibuk, terlalu lama, atau jatahnya habis.

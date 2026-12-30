@@ -796,7 +796,7 @@ function drafDari(n){
   var d={id:'n'+uid(),lokasi:String(n.lokasi||'').trim(),alamat:String(n.alamat||''),tanggal:tgl,tglKosong:!tgl,
     bayar:BAYAR.indexOf(n.bayar)>=0?n.bayar:BAYAR[0],siapa:siapaDefault(),status:'',pesan:''};
   d.items=(n.items||[]).map(function(x){
-    var it={tertulis:String(x.tertulis||''),nama:String(x.nama||x.tertulis||''),jumlah:+x.jumlah>0?+x.jumlah:1,satuan:String(x.satuan||''),total:uang(x.total)};
+    var it={tertulis:String(x.tertulis||''),nama:String(x.nama||x.tertulis||''),jumlah:+x.jumlah>0?+x.jumlah:1,satuan:satuanBaku(x.satuan),harga:uang(x.harga),total:uang(x.total)};
     it.cat=ingatKategori(it,d.lokasi)||(catById(x.kategori)?x.kategori:'dapur');
     return it;
   });
@@ -855,7 +855,7 @@ function simpanNota(d){
   catat.then(function(){
     d.tercatat=true;
     return apiNota('simpanHarga',{nota:{id:d.id,lokasi:d.lokasi,alamat:d.alamat,tanggal:d.tanggal,total:d.total,siapa:d.siapa,
-      items:d.items.filter(function(x){return x.total&&x.nama.trim();}).map(function(x){var c=catById(x.cat); return {nama:x.nama,tertulis:x.tertulis,jumlah:x.jumlah,satuan:x.satuan,total:x.total,
+      items:d.items.filter(function(x){return x.total&&x.nama.trim();}).map(function(x){var c=catById(x.cat); return {nama:x.nama,tertulis:x.tertulis,jumlah:x.jumlah,satuan:x.satuan,harga:x.harga,total:x.total,
         kategori:c.name,jenis:{rutin:'Rutin',nonrutin:'Non-Rutin',tabungan:'Tabungan'}[jenisCat(x.cat)]};})}});
   }).then(function(j){
     state.harga.list=j.harga||[]; state.harga.status='ok';
@@ -912,12 +912,15 @@ function drafDariEl(el){var s=el.closest('[data-nota]'); return s?state.nota.lis
 function ubahNota(el){
   var d=drafDariEl(el); if(!d) return;
   var f=el.dataset.nf, k=el.dataset['if'], it=k?d.items[+el.closest('[data-ni]').dataset.ni]:null;
-  if(f==='total'||k==='total'){ var v=toNum(el.value); el.value=v?v.toLocaleString('id-ID'):''; if(f) d.total=v; else it.total=v; }
+  if(f==='total'||k==='total'){ var v=toNum(el.value); el.value=v?v.toLocaleString('id-ID'):''; if(f) d.total=v; else { it.total=v; it.harga=0; } }
   else if(f==='tanggal'){ if(el.value){ d.tanggal=el.value; d.tglKosong=false; } }
   else if(f) d[f]=el.value;
   else if(k) it[k]=el.value;
   el.closest('[data-nota]').querySelector('.npos').innerHTML=posHTML(d);
 }
+
+/* Timbangan per ons dan per 100 gram adalah satuan yang sama. */
+function satuanBaku(s){return /^(ons|per ?ons|100 ?(g|gr|gram))$/i.test(String(s||'').trim())?'100 g':String(s||'').trim();}
 
 /* ---------- Tampilan: Harga ---------- */
 function muatHarga(){
@@ -930,8 +933,8 @@ function muatHarga(){
 function ringkasHarga(){
   var m={}, termurah={};
   state.harga.list.slice().sort(function(a,b){return a.tanggal<b.tanggal?-1:(a.tanggal>b.tanggal?1:0);}).forEach(function(h){
-    var nm=norm(h.nama)+'|'+norm(h.satuan), k=norm(h.lokasi)+'|'+nm, x=m[k];
-    if(!x) x=m[k]={key:nm,lokasi:h.lokasi,nama:h.nama,satuan:h.satuan,kali:0,harga:null,lalu:null};
+    var nm=norm(h.nama)+'|'+norm(satuanBaku(h.satuan)), k=norm(h.lokasi)+'|'+nm, x=m[k];
+    if(!x) x=m[k]={key:nm,lokasi:h.lokasi,nama:h.nama,satuan:satuanBaku(h.satuan),kali:0,harga:null,lalu:null};
     x.lalu=x.harga; x.harga=h.harga; x.tanggal=h.tanggal; x.kali++;
   });
   var out=Object.keys(m).map(function(k){return m[k];});

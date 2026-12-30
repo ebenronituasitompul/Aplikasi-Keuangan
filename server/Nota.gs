@@ -14,7 +14,9 @@
 var SHEET_HARGA = 'Database Harga';
 var KOLOM = ['Tanggal', 'Lokasi Belanja', 'Alamat', 'Nama Barang', 'Tertulis di Nota', 'Jumlah', 'Satuan',
   'Harga Satuan', 'Total Harga', 'Kategori Anggaran', 'Jenis', 'Total Nota', 'Dicatat Oleh', 'ID Nota'];
-var MODEL_BAWAAN = 'gemini-3.8-flash,gemini-3.5-flash-lite,gemini-flash-latest';
+/* Model ringan didahulukan karena jauh lebih cepat. Model utama membaca ulang bila angkanya tidak cocok. */
+var MODEL_BAWAAN = 'gemini-3.5-flash-lite,gemini-3.8-flash,gemini-flash-latest';
+var BATAS_DETIK = 60;
 var MAKS_GAMBAR = 8;
 
 function doGet() { return balas_({ ok: true, message: 'Server nota aktif.' }); }
@@ -74,10 +76,10 @@ var SKEMA = {
       tanggal: { type: 'string', description: 'YYYY-MM-DD, kosong bila tidak terbaca' },
       bayar: { type: 'string', enum: ['QRIS/E-Wallet', 'Transfer Bank', 'Debit Card', 'Tunai', ''] },
       items: { type: 'array', items: {
-        type: 'object', required: ['tertulis', 'nama', 'jumlah', 'satuan', 'total', 'kategori'],
+        type: 'object', required: ['tertulis', 'nama', 'jumlah', 'satuan', 'harga', 'total', 'kategori'],
         properties: {
           tertulis: { type: 'string' }, nama: { type: 'string' }, jumlah: { type: 'number' },
-          satuan: { type: 'string' }, total: { type: 'number' }, kategori: { type: 'string' }
+          satuan: { type: 'string' }, harga: { type: 'number' }, total: { type: 'number' }, kategori: { type: 'string' }
         } } },
       potongan: { type: 'number' }, biaya_tambahan: { type: 'number' }, total: { type: 'number' }
     } } } }
@@ -92,7 +94,7 @@ function promptNota_(kategori, lokasi, hariIni) {
     'Aturan tiap nota:',
     '- lokasi: nama toko dan cabangnya, singkat, mis. "Indomaret Paal Dua". Bila sama dengan salah satu lokasi yang sudah dikenal, pakai ejaan yang sama persis.',
     '- Semua uang dalam rupiah bulat tanpa titik. "12.500" berarti 12500.',
-    '- items: setiap barang satu baris. tertulis = persis di nota. nama = nama barang yang jelas dan baku termasuk merek dan ukuran, mis. "Indomie Goreng 85 g". jumlah = banyaknya, boleh pecahan untuk timbangan. satuan = pcs, kg, liter, porsi, dsb.',
+    '- items: setiap barang satu baris. tertulis = persis di nota. nama = nama barang yang jelas dan baku termasuk merek dan ukuran, mis. "Indomie Goreng 85 g". jumlah = banyaknya, boleh pecahan untuk timbangan. satuan = pcs, kg, liter, porsi, dsb. Untuk timbangan per ons atau per 100 gram selalu tulis "100 g". harga = harga per satuan yang tertulis di nota, 0 bila tidak tertulis.',
     '- total per item = harga baris itu setelah potongan khusus barang itu. Jangan jadikan baris potongan, pajak, subtotal, atau kembalian sebagai item.',
     '- potongan = diskon untuk seluruh nota (angka positif). biaya_tambahan = pajak yang belum termasuk harga, layanan, ongkir, admin, dan pembulatan. total = jumlah yang benar-benar dibayar, bukan uang yang diserahkan.',
     '- Bukti QRIS atau transfer tanpa rincian barang: buat satu item bernama pembelian di penerima itu dengan total yang dibayar.',
@@ -117,41 +119,56 @@ function bacaNota_(body) {
     return { inlineData: { mimeType: g.mime, data: g.data } };
   });
   parts.push({ text: promptNota_(kategori, Object.keys(kenal).slice(0, 200), hariIni) });
-  var hasil = panggilGemini_(parts);
+  var hasil = panggilGemini_(parts, jumlahCocok_);
   return Array.isArray(hasil.nota) ? hasil.nota : [];
 }
 
-/** Mencoba tiap model berurutan bila jatah habis, model sibuk, atau model sudah ditutup. */
-function panggilGemini_(parts) {
+/**
+ * Mencoba tiap model berurutan bila jatah habis, model sibuk, terlalu lama, atau sudah ditutup.
+ * Bila `cocok` diberikan, hasil yang tidak lolos pemeriksaan dibaca ulang sekali oleh model berikutnya.
+ */
+function panggilGemini_(parts, cocok) {
   var kunci = prop_('GEMINI_KEY');
   var model = (PropertiesService.getScriptProperties().getProperty('MODEL') || MODEL_BAWAAN).split(',').map(function (s) { return s.trim(); }).filter(String);
   var setelan = [
-    { responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: SKEMA } } },
+    { responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: SKEMA } }, thinkingConfig: { thinkingLevel: 'low' } },
     { responseMimeType: 'application/json' }
   ];
-  var status = 0;
+  var status = 0, cadangan = null;
   for (var i = 0; i < model.length; i++) {
     for (var s = 0; s < setelan.length; s++) {
-      var r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model[i]) + ':generateContent', {
-        method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-goog-api-key': kunci },
-        payload: JSON.stringify({ contents: [{ role: 'user', parts: parts }], generationConfig: setelan[s] })
-      });
-      status = r.getResponseCode();
-      if (status === 200) {
-        var isi = ambilJson_(r.getContentText());
-        if (isi) return isi;
-        break;
-      }
-      console.warn(model[i] + ' menjawab ' + status + ': ' + r.getContentText().slice(0, 500));
+      var mulai = Date.now(), teks = '';
+      try {
+        var r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model[i]) + ':generateContent', {
+          method: 'post', contentType: 'application/json', muteHttpExceptions: true, timeoutSeconds: BATAS_DETIK, headers: { 'x-goog-api-key': kunci },
+          payload: JSON.stringify({ contents: [{ role: 'user', parts: parts }], generationConfig: setelan[s] })
+        });
+        status = r.getResponseCode(); teks = r.getContentText();
+      } catch (e) { status = 504; teks = String(e); }
+      var isi = status === 200 ? ambilJson_(teks) : null, lolos = isi && (!cocok || cocok(isi));
+      console.log(model[i] + ': status ' + status + ', ' + Math.round((Date.now() - mulai) / 1000) + ' detik' + (isi ? (lolos ? ', cocok' : ', jumlah tidak cocok') : ' ' + teks.slice(0, 300)));
+      if (lolos) return isi;
+      if (isi) { if (cadangan) return cadangan; cadangan = isi; }
       if (status !== 400) break;
     }
     if (status === 401 || status === 402 || status === 403) break;
   }
+  if (cadangan) return cadangan;
   if (status === 402) throw galat_('config', 'Saldo Gemini habis. Isi lagi di halaman Billing Google AI Studio.');
   if (status === 429) throw galat_('limit', 'Jatah baca nota sedang habis. Coba lagi beberapa menit lagi, atau besok.');
   if (status === 400 || status === 401 || status === 403) throw galat_('config', 'Gemini menolak permintaan. Periksa GEMINI_KEY di Properti Skrip.');
   if (status === 200) throw galat_('unreadable', 'Nota tidak bisa dibaca. Coba foto yang lebih terang dan lurus.');
   throw galat_('ai_error', 'Layanan pembaca nota sedang sibuk. Coba lagi sebentar.');
+}
+
+/** Benar bila di setiap nota jumlah harga barang, potongan, dan biaya sama dengan total yang dibayar. */
+function jumlahCocok_(hasil) {
+  if (!Array.isArray(hasil.nota)) return false;
+  return hasil.nota.every(function (n) {
+    var jumlah = (n.items || []).reduce(function (a, b) { return a + (+b.total || 0); }, 0);
+    var total = +n.total || 0;
+    return total > 0 && Math.abs(jumlah - (+n.potongan || 0) + (+n.biaya_tambahan || 0) - total) <= Math.max(100, total * 0.005);
+  });
 }
 
 function ambilJson_(teks) {
@@ -209,9 +226,10 @@ function simpanHarga_(nota, email) {
     }
     var tgl = Utilities.parseDate(nota.tanggal, sh.getParent().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
     var baris = nota.items.slice(0, 300).filter(function (b) { return b && b.nama && angka_(b.total); }).map(function (b) {
-      var q = angka_(b.jumlah) || 1, total = Math.round(angka_(b.total));
+      var q = angka_(b.jumlah) || 1, total = Math.round(angka_(b.total)), harga = Math.round(angka_(b.harga));
+      if (!harga || Math.abs(harga * q - total) > Math.max(2, total * 0.01)) harga = Math.round(total / q);
       return [tgl, teks_(nota.lokasi), teks_(nota.alamat), teks_(b.nama), teks_(b.tertulis), q, teks_(b.satuan, 20),
-        Math.round(total / q), total, teks_(b.kategori), teks_(b.jenis, 20), Math.round(angka_(nota.total)), teks_(nota.siapa || email, 60), nota.id];
+        harga, total, teks_(b.kategori), teks_(b.jenis, 20), Math.round(angka_(nota.total)), teks_(nota.siapa || email, 60), nota.id];
     });
     if (!baris.length) return 0;
     sh.getRange(akhir + 1, 1, baris.length, KOLOM.length).setValues(baris);
