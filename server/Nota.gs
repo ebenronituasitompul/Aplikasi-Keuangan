@@ -145,8 +145,9 @@ function panggilGemini_(parts) {
       console.warn(model[i] + ' menjawab ' + status + ': ' + r.getContentText().slice(0, 500));
       if (status !== 400) break;
     }
-    if (status === 401 || status === 403) break;
+    if (status === 401 || status === 402 || status === 403) break;
   }
+  if (status === 402) throw galat_('config', 'Saldo Gemini habis. Isi lagi di halaman Billing Google AI Studio.');
   if (status === 429) throw galat_('limit', 'Jatah baca nota sedang habis. Coba lagi beberapa menit lagi, atau besok.');
   if (status === 400 || status === 401 || status === 403) throw galat_('config', 'Gemini menolak permintaan. Periksa GEMINI_KEY di Properti Skrip.');
   if (status === 200) throw galat_('unreadable', 'Nota tidak bisa dibaca. Coba foto yang lebih terang dan lurus.');
